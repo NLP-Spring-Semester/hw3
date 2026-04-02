@@ -1,0 +1,236 @@
+Coding-specific Instruction
+Your submission should be clear, reproducible, and easy for the TA to inspect. You must explain
+what was done, why key choices were made, and how the finetuned model differs from the original
+pretrained model.
+This is a small-scale finetuning assignment. You are not expected to use a large dataset,
+long training runs, or complex distributed training. A short, well-explained, correctly implemented
+experiment is better than an ambitious but unstable one. This assignment is meant to be lightweight
+so you can continue to progress on your final project.
+Allowed Tools and Libraries
+Use a Google Colab or a comparable notebook environment. You may use standard Python libraries
+alongside the following libraries as needed.
+• torch, transformers, accelerate - for model manipulation
+• numpy, pandas,matplotlib - for data representation and visualization
+• datasets, evaluate - for dataset organization and evaluation
+• peft - for optional LoRA variant
+Experiment Configuration
+Unless you have a strong reason to do otherwise, use the following defaults.
+• Model: HuggingFaceTB/SmolLM2-135M
+• Fallback model: distilgpt2, an older smaller model, if you run into compatibility or
+memory issues
+• Maximum sequence length: 128 or 256
+Note: The code snippets below are illustrative scaffolds. You may adapt them to your implemen-
+tation, but your final notebook should clearly preserve the same core ideas.
+2
+Datasets
+Choose one of the following datasets. These are small enough to work with under limited compute.
+• TinyStories - https://huggingface.co/datasets/roneneldan/TinyStories
+Synthetic dataset of LLM-generated stories.
+• WikiText-2 Raw - https://huggingface.co/datasets/Salesforce/wikitext
+Recommended subset: wikitext-2-raw-v1
+Curated Wikipedia texts.
+• DailyDialog - https://huggingface.co/datasets/roskoN/dailydialog
+Short conversations.
+Part 1: Environment, Model, and Dataset Setup [10 points]
+Create a notebook that sets up a cloud-based environment for training and evaluating a small
+pretrained causal language model.
+(a) Enable GPU acceleration in your notebook environment.
+(b) Load your LLM and its tokenizer.
+(c) Load your finetuning dataset.
+(d) State any practical constraints that affected your choices, such as notebook memory or run-
+time limits.
+Illustrative setup snippet
+!pip install --quiet transformers datasets accelerate evaluate
+import torch
+from datasets import load_dataset
+from transformers import AutoTokenizer, AutoModelForCausalLM
+model_name = "HuggingFaceTB/SmolLM2-135M"
+# Fallback option if needed:
+# model_name = "distilbert/distilgpt2"
+tokenizer = AutoTokenizer.from_pretrained(model_name)
+model = AutoModelForCausalLM.from_pretrained(model_name)
+# NB: Choose dataset.
+dataset = load_dataset("wikitext", "wikitext-2-raw-v1")
+train_data = dataset["train"]
+val_data = dataset["validation"]
+device = "cuda" if torch.cuda.is_available() else "cpu"
+model = model.to(device)
+print("Using device:", device)
+3
+Part 2: Data Preparation and Preprocessing [10 points]
+Prepare the dataset for finetuning.
+(a) Tokenize the text using the tokenizer associated with your chosen model.
+(b) Create or load training and validation splits.
+(c) Prepare the dataset so that it can be used for causal language-model training.
+(d) Your pipeline must make the training supervision explicit. You should clearly explain how
+the model receives the target tokens for next-token prediction. This can be through code, if
+manually constructed, or through comments, if a library is doing for you.
+(e) Clearly state any sampling, filtering, truncation, chunking, or cleaning decisions you make.
+Important implementation note: If your tokenizer does not define a pad token, set it appro-
+priately (for many decoder-only models, using the EOS token as the pad token is reasonable). Also
+ensure that your training pipeline is configured for causal language modeling rather than masked
+language modeling.
+Illustrative preprocessing snippet
+from transformers import DataCollatorForLanguageModeling
+if tokenizer.pad_token is None:
+tokenizer.pad_token = tokenizer.eos_token
+MAX_LENGTH = 128
+def tokenize_function(example):
+return tokenizer(
+example["text"],
+truncation=True,
+padding=True,
+max_length=MAX_LENGTH,
+)
+tokenized_train = train_data.map(tokenize_function, batched=True)
+tokenized_val = val_data.map(tokenize_function, batched=True)
+data_collator = DataCollatorForLanguageModeling(
+tokenizer=tokenizer,
+mlm=False,
+)
+Part 3: Finetuning Implementation [20 points]
+Finetune the pretrained model on your dataset.
+(a) Configure a training pipeline using the HuggingFace trainer API or an equivalent PyTorch
+training loop.
+4
+(b) Train for at least one reasonable pass over the data. If you shorten training below one epoch
+for practical reasons, explain the limitation.
+(c) Save the finetuned model, adapter, or other artifacts needed to run inference after training.
+(d) Record the main hyperparameters you used, including at least:
+• batch size,
+• number of epochs or training steps,
+• learning rate,
+• maximum sequence length.
+(e) Show at least one training or evaluation signal from the run, such as training loss, validation
+loss, or both.
+Illustrative training snippet
+from transformers import Trainer, TrainingArguments
+# NB: You probably want to eval & save more frequently than once per epoch.
+training_args = TrainingArguments(
+output_dir="./hw3_model",
+eval_strategy="epoch",
+save_strategy="epoch",
+logging_steps=50,
+num_train_epochs=1,
+per_device_train_batch_size=2,
+per_device_eval_batch_size=2,
+learning_rate=5e-5,
+weight_decay=0.01,
+report_to="none",
+)
+trainer = Trainer(
+model=model,
+args=training_args,
+train_dataset=tokenized_train,
+eval_dataset=tokenized_val,
+data_collator=data_collator,
+)
+trainer.train()
+trainer.save_model("./hw3_model")
+tokenizer.save_pretrained("./hw3_model")
+Part 4: Inference and Evaluation [20 points]
+Evaluate the behavior of your finetuned model.
+(a) Run generation with the base pretrained model and the finetuned model on a compar-
+ison set of prompts.
+(b) Present the prompts and outputs clearly so that the differences are easy to inspect.
+5
+(c) Report at least one quantitative evaluation signal. This should usually be validation loss
+or perplexity. If you report perplexity, briefly explain how you computed it.
+(d) Briefly discuss the effect of decoding choices such as max new tokens, beam search, sampling,
+temperature, top-k, or top-p if you use them.
+(e) Include at least one short example where the finetuned model still performs poorly, behaves
+oddly, or fails to improve much.
+Illustrative inference snippet
+from math import exp
+from transformers import AutoModelForCausalLM
+base_model = AutoModelForCausalLM.from_pretrained(model_name).to(device)
+ft_model = AutoModelForCausalLM.from_pretrained("./hw3_model").to(device)
+# NB: Modify set of prompt examples to make sense for your experiments.
+prompts = [
+"The main topic of this passage is",
+"In this domain, a common pattern is",
+"One challenge with language modeling is",
+]
+def generate_text(current_model, prompt):
+inputs = tokenizer(prompt, return_tensors="pt").to(device)
+output_ids = current_model.generate(
+**inputs,
+max_new_tokens=40,
+do_sample=True,
+top_p=0.95,
+temperature=0.8,
+)
+return tokenizer.decode(output_ids[0], skip_special_tokens=True)
+for prompt in prompts:
+print("PROMPT:", prompt)
+print("BASE:", generate_text(base_model, prompt))
+print("FINETUNED:", generate_text(ft_model, prompt))
+print()
+# NB: Make sure to compare against base model loss & perplexity (not shown here).
+eval_metrics = trainer.evaluate()
+if "eval_loss" in eval_metrics:
+print("Validation loss:", eval_metrics["eval_loss"])
+print("Perplexity:", exp(eval_metrics["eval_loss"]))
+Part 5: Analysis and Reflection [15 points]
+Write a short analysis discussing the behavior of your system.
+Your analysis should address all of the following:
+(a) What aspects of the output appear to improve after finetuning?
+6
+(b) What problems remain, such as repetition, weak coherence, copying, overfitting to style, or
+lack of domain knowledge?
+(c) What technical or practical challenges did you face (for example, memory limits, long run-
+times, tokenizer issues, or unstable training), and how did you address them?
+(d) What would you change next if you had a larger compute budget or more time?
+Optional Variant: LoRA Finetuning
+This is an optional implementation variant. You may replace standard full finetuning with a
+LoRA-based parameter-efficient finetuning approach if you want to reduce compute and memory
+usage at the cost of a bit more engineering complexity. If you choose this variant
+(a) You may use the peft library.
+(b) You should keep the same assignment goals: adapt a small causal LM, compare the base
+model to the adapted model, and analyze the results.
+(c) Report the key LoRA settings you used, including at least:
+• rank r,
+• lora alpha,
+• lora dropout,
+• which modules or layer types were targeted, if applicable.
+(d) State clearly that you used LoRA instead of full finetuning.
+(e) Adapt your evaluation to properly load and apply the adapter weights.
+A LoRA submission is graded by the same rubric as a standard submission. There is no extra
+credit simply for using LoRA. Choose this option only if it helps you run the assignment more
+efficiently or if you want the additional implementation challenge.
+Illustrative LoRA snippet
+!pip install --quiet peft
+from peft import LoraConfig, get_peft_model, TaskType
+lora_config = LoraConfig(
+task_type=TaskType.CAUSAL_LM,
+r=8,
+lora_alpha=16,
+lora_dropout=0.1,
+# NB: Module names depend on model.
+target_modules=["q_proj", "v_proj"],
+)
+model = AutoModelForCausalLM.from_pretrained(model_name)
+model = get_peft_model(model, lora_config)
+model.print_trainable_parameters()
+7
+Submission Requirements
+Group and packaging conventions for Spring 2026:
+1. Zip all files before submission.
+2. Every group member must make a submission.
+3. The theory submission and written report must begin with a list of all group member names.
+4. The report must state how AI tools were used, if at all.
+Files to submit:
+1. For the theory portion, a single pdf of your answers, handwritten (either scans or embedded
+photos), named hw3.pdf.
+2. A notebook named hw3.ipynb containing all code for setup, preprocessing, training, genera-
+tion, and evaluation.
+3. A short written report (1-2 pages) named report.pdf. This report may be exported from
+your notebook or written separately, but it must clearly present your methodology, hyperpa-
+rameters, evaluation results, challenges, and observations.
+4. Any additional helper .py files used by your notebook.
+Additional Notes
+• Do not submit large model checkpoint files in your zip archive. Submit code, report, and
+links instead.
+• Your notebook should be reasonably executable from top to bottom.
+• Include enough output in the notebook or report for the TA to verify that training and
+generation were actually performed
